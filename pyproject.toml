@@ -1,0 +1,40 @@
+[project]
+name = "testgen"
+version = "0.1.0"
+description = "AI agent that writes Go unit tests"
+readme = "README.md"
+authors = [
+    { name = "techieKB" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+testgen = "testgen.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.3,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+strict = true
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
