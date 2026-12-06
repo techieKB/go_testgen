@@ -1,6 +1,7 @@
 """Provider-neutral LLM types and clients. Must not import any provider SDK."""
 
 from testgen.llm.client import Client
+from testgen.llm.errors import LLMError
 from testgen.llm.message import Message
 from testgen.llm.mock_client import MockClient, MockExhaustedError
 from testgen.llm.request import Request
@@ -14,6 +15,7 @@ from testgen.llm.usage import Usage
 
 __all__ = [
     "Client",
+    "LLMError",
     "Message",
     "MockClient",
     "MockExhaustedError",
