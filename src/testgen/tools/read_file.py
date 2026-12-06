@@ -1,0 +1,18 @@
+from typing import ClassVar
+
+from pydantic import BaseModel, Field
+
+from testgen.tools.base import RootedTool
+
+
+class ReadFileInput(BaseModel):
+    path: str = Field(description="File to read, relative to the package root.")
+
+
+class ReadFile(RootedTool[ReadFileInput]):
+    name: ClassVar[str] = "read_file"
+    description: ClassVar[str] = "Read a Go source file from the package under test."
+    input_model: ClassVar[type[ReadFileInput]] = ReadFileInput
+
+    async def execute(self, args: ReadFileInput) -> str:
+        return (self.root / args.path).read_text(encoding="utf-8")

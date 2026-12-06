@@ -565,6 +565,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "ollama" },
+    { name = "pydantic" },
 ]
 
 [package.dev-dependencies]
@@ -576,7 +577,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ollama", specifier = ">=0.6.5" }]
+requires-dist = [
+    { name = "ollama", specifier = ">=0.6.5" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+]
 
 [package.metadata.requires-dev]
 dev = [
