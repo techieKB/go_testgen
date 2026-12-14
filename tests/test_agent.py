@@ -1,5 +1,6 @@
 """Behaviour of the agent loop. These fail until Agent.run in src/testgen/agent/loop.py is written."""
 
+import asyncio
 from typing import ClassVar
 
 from pydantic import BaseModel
@@ -7,6 +8,7 @@ from pydantic import BaseModel
 from testgen.agent import Agent, RunStatus
 from testgen.llm import (
     MockClient,
+    Request,
     Response,
     Role,
     StopReason,
@@ -158,3 +160,34 @@ async def test_result_keeps_full_history() -> None:
 
     assert [m.role for m in result.messages] == [Role.USER, Role.ASSISTANT, Role.USER, Role.ASSISTANT]
     assert result.messages[-1].text == "done"
+
+
+class HangingClient:
+    """Answers the first call with a tool call, then never answers again."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def complete(self, req: Request) -> Response:
+        self.calls += 1
+        if self.calls == 1:
+            return tool_reply(ToolCall(id="c1", name="echo", args={"text": "x"}), tokens=4)
+        await asyncio.sleep(30)
+        raise AssertionError("unreachable")
+
+
+async def test_run_timeout_stops_run_and_keeps_history() -> None:
+    agent = Agent(
+        client=HangingClient(),
+        registry=ToolRegistry([EchoTool()]),
+        model="m",
+        system_prompt="S",
+        run_timeout=0.3,
+    )
+
+    result = await agent.run("task")
+
+    assert result.status is RunStatus.TIMEOUT
+    assert result.iterations == 1
+    assert result.usage == Usage(input_tokens=4, output_tokens=4)
+    assert [m.role for m in result.messages] == [Role.USER, Role.ASSISTANT, Role.USER]

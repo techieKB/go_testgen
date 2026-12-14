@@ -5,10 +5,11 @@ from testgen.llm import Message, Usage
 
 
 class RunStatus(StrEnum):
-    """How an agent run ended. Step 8 adds BUDGET, TIMEOUT and ERROR."""
+    """How an agent run ended. Step 8 adds BUDGET and ERROR."""
 
     DONE = "done"
     MAX_ITER = "max_iter"
+    TIMEOUT = "timeout"
 
 
 @dataclass(frozen=True, slots=True)

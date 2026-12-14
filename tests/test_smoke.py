@@ -16,7 +16,7 @@ def test_package_imports() -> None:
 def test_cli_runs_agent_on_target(capsys: pytest.CaptureFixture[str]) -> None:
     client = MockClient(replies=[Response(text="done", stop_reason=StopReason.END_TURN, usage=Usage(3, 4))])
 
-    code = main([str(TOY), "--model", "test-model"], client=client)
+    code = main([str(TOY), "--model", "test-model", "--sandbox", "local"], client=client)
 
     assert code == 0
     out = capsys.readouterr().out
@@ -31,3 +31,16 @@ def test_cli_rejects_missing_target(capsys: pytest.CaptureFixture[str]) -> None:
 
     assert code == 2
     assert "not a directory" in capsys.readouterr().err
+
+
+def test_cli_refuses_docker_sandbox_when_docker_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("testgen.cli.docker_problem", lambda image: "the Docker daemon is not running")
+
+    code = main([str(TOY)], client=MockClient(replies=[]))
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "Docker daemon is not running" in err
+    assert "--sandbox local" in err

@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from typing import ClassVar
 
@@ -90,3 +91,22 @@ async def test_tool_exception_is_an_error_result() -> None:
 def test_default_tools_are_the_four_from_the_plan(tmp_path: Path) -> None:
     registry = ToolRegistry(default_tools(tmp_path))
     assert [s.name for s in registry.specs()] == ["list_files", "read_file", "write_test_file", "run_tests"]
+
+
+class SlowTool(Tool[EchoInput]):
+    name: ClassVar[str] = "slow"
+    description: ClassVar[str] = "Sleeps."
+    input_model: ClassVar[type[EchoInput]] = EchoInput
+
+    async def execute(self, args: EchoInput) -> str:
+        await asyncio.sleep(30)
+        return "never"
+
+
+async def test_slow_tool_times_out_as_error_result() -> None:
+    registry = ToolRegistry([SlowTool()], timeout=0.2)
+
+    result = await registry.dispatch(ToolCall(id="c1", name="slow", args={"text": "x"}))
+
+    assert result.is_error
+    assert "timed out" in result.content

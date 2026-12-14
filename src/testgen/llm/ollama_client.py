@@ -3,6 +3,7 @@
 import uuid
 from typing import Any
 
+import httpx
 import ollama
 
 from testgen.llm.errors import LLMError
@@ -27,9 +28,12 @@ class OllamaClient:
     - there is no is_error flag, so error results get an "ERROR: " prefix.
     """
 
-    def __init__(self, host: str | None = None, sdk: ollama.AsyncClient | None = None) -> None:
+    def __init__(
+        self, host: str | None = None, timeout: float | None = 300.0, sdk: ollama.AsyncClient | None = None
+    ) -> None:
         # host=None lets the SDK read OLLAMA_HOST, defaulting to http://localhost:11434.
-        self._sdk = sdk or ollama.AsyncClient(host=host)
+        # The SDK's own default timeout is None: wait forever.
+        self._sdk = sdk or ollama.AsyncClient(host=host, timeout=timeout)
 
     async def complete(self, req: Request) -> Response:
         messages = _to_ollama_messages(req)
@@ -49,6 +53,8 @@ class OllamaClient:
             ) from e
         except ConnectionError as e:
             raise LLMError(f"ollama: cannot reach server: {e}", retryable=True) from e
+        except httpx.TimeoutException as e:
+            raise LLMError(f"ollama: request timed out: {e!r}", retryable=True) from e
         return _from_ollama_response(resp)
 
 

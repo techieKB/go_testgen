@@ -1,4 +1,3 @@
-import asyncio
 import tempfile
 from pathlib import Path
 from typing import ClassVar
@@ -7,6 +6,9 @@ from pydantic import Field
 
 from testgen.tools.base import RootedTool, ToolInput
 from testgen.tools.guards import GuardError, resolve_inside
+from testgen.tools.sandbox import OUT_DIR, LocalRunner, Runner
+
+DEFAULT_TIMEOUT = 120.0
 
 
 class RunTestsInput(ToolInput):
@@ -21,24 +23,32 @@ class RunTests(RootedTool[RunTestsInput]):
     )
     input_model: ClassVar[type[RunTestsInput]] = RunTestsInput
 
+    def __init__(self, root: Path, runner: Runner | None = None, timeout: float = DEFAULT_TIMEOUT) -> None:
+        super().__init__(root)
+        self.runner: Runner = runner or LocalRunner()
+        self.timeout = timeout
+
     async def execute(self, args: RunTestsInput) -> str:
         self._check_pkg(args.pkg)
-        # Keep the coverage profile outside the package so it never shows up in list_files.
-        with tempfile.TemporaryDirectory() as tmp:
-            profile = Path(tmp) / "cover.out"
-            exit_code, output = await _run(
-                ["go", "test", f"-coverprofile={profile}", args.pkg], cwd=self.root
-            )
-            status = "PASS" if exit_code == 0 else "FAIL"
-            summary = f"go test exit code {exit_code} ({status})"
+        # go's own deadline fires first, so the output names the test that hung.
+        go_timeout = max(1, int(self.timeout * 0.8))
+        cmd = ["go", "test", f"-timeout={go_timeout}s", f"-coverprofile={OUT_DIR}/cover.out", args.pkg]
 
-            if profile.exists():
-                _, func_output = await _run(["go", "tool", "cover", f"-func={profile}"], cwd=self.root)
-                total = parse_total_coverage(func_output)
-                if total is not None:
-                    summary += f"\ntotal coverage: {total:.1f}%"
+        # The profile goes to a temp dir outside the package: the sandbox mounts the package read-only.
+        with tempfile.TemporaryDirectory(prefix="testgen-out-") as tmp:
+            outdir = Path(tmp)
+            result = await self.runner.run(cmd, workdir=self.root, outdir=outdir, timeout=self.timeout)
+            profile = outdir / "cover.out"
+            total = coverage_from_profile(profile.read_text()) if profile.exists() else None
 
-        return f"{output.rstrip()}\n\n{summary}"
+        if result.timed_out:
+            summary = f"go test did not finish within {self.timeout:g}s and was killed (FAIL)"
+        else:
+            status = "PASS" if result.exit_code == 0 else "FAIL"
+            summary = f"go test exit code {result.exit_code} ({status})"
+            if total is not None:
+                summary += f"\ntotal coverage: {total:.1f}%"
+        return f"{result.output.rstrip()}\n\n{summary}"
 
     def _check_pkg(self, pkg: str) -> None:
         """Allow only relative package directories under root, optionally ending in /..."""
@@ -49,21 +59,25 @@ class RunTests(RootedTool[RunTestsInput]):
             raise GuardError(f"package pattern {pkg!r} is not a directory in the package")
 
 
-async def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
-    """Run cmd and return its exit code and combined stdout+stderr."""
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=cwd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
-    out, _ = await proc.communicate()
-    return proc.returncode or 0, out.decode(errors="replace")
+def coverage_from_profile(profile: str) -> float | None:
+    """Percentage of statements covered in a `go test -coverprofile` file, or None if it has none.
 
-
-def parse_total_coverage(func_output: str) -> float | None:
-    """Return the total coverage percentage from `go tool cover -func` output, or None if absent."""
-    for line in func_output.splitlines():
-        if line.startswith("total:"):
-            return float(line.split()[-1].rstrip("%"))
-    return None
+    Each line after the mode header is `file:start,end numStatements hitCount`. A block can appear
+    more than once; it counts as covered if any of its lines has a hit count above zero.
+    """
+    blocks: dict[str, tuple[int, bool]] = {}
+    for line in profile.splitlines():
+        parts = line.split()
+        if len(parts) != 3 or line.startswith("mode:"):
+            continue
+        block, statements, hits = parts
+        try:
+            n, covered = int(statements), int(hits) > 0
+        except ValueError:
+            continue
+        _, seen = blocks.get(block, (n, False))
+        blocks[block] = (n, seen or covered)
+    total = sum(n for n, _ in blocks.values())
+    if total == 0:
+        return None
+    return 100 * sum(n for n, covered in blocks.values() if covered) / total

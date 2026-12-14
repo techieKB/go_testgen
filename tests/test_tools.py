@@ -1,11 +1,11 @@
-"""Behaviour of the 4 tools. These fail until the TODO bodies in src/testgen/tools/ are written."""
+"""Behaviour of the 4 tools, run with the local runner."""
 
 import shutil
 from pathlib import Path
 
 import pytest
 
-from testgen.tools import ListFiles, ReadFile, RunTests, WriteTestFile, parse_total_coverage
+from testgen.tools import ListFiles, ReadFile, RunTests, WriteTestFile, coverage_from_profile
 from testgen.tools.list_files import ListFilesInput
 from testgen.tools.read_file import ReadFileInput
 from testgen.tools.run_tests import RunTestsInput
@@ -18,7 +18,7 @@ needs_go = pytest.mark.skipif(shutil.which("go") is None, reason="needs a Go too
 @pytest.fixture
 def pkg(tmp_path: Path) -> Path:
     dest = tmp_path / "strutil"
-    shutil.copytree(TOY, dest)
+    shutil.copytree(TOY, dest, ignore=shutil.ignore_patterns("coverage*"))
     return dest
 
 
@@ -93,14 +93,28 @@ async def test_run_tests_reports_compile_errors(pkg: Path) -> None:
     assert "undefined" in out
 
 
-def test_parse_total_coverage() -> None:
-    func_output = (
-        "example.com/strutil/strutil.go:15:\tReverse\t\t100.0%\n"
-        "example.com/strutil/strutil.go:25:\tIsPalindrome\t0.0%\n"
-        "total:\t\t\t\t\t(statements)\t\t37.5%\n"
+def test_coverage_from_profile_counts_covered_statements() -> None:
+    profile = (
+        "mode: set\n"
+        "example.com/strutil/strutil.go:15.31,17.50 2 1\n"
+        "example.com/strutil/strutil.go:17.50,19.3 1 0\n"
+        "example.com/strutil/strutil.go:25.30,27.10 3 1\n"
+        "example.com/strutil/strutil.go:27.10,29.3 2 0\n"
     )
-    assert parse_total_coverage(func_output) == 37.5
+    assert coverage_from_profile(profile) == 62.5
 
 
-def test_parse_total_coverage_without_total_line() -> None:
-    assert parse_total_coverage("no coverage here\n") is None
+def test_coverage_from_profile_counts_each_block_once() -> None:
+    profile = "mode: count\na.go:1.1,2.2 4 0\na.go:1.1,2.2 4 3\nb.go:1.1,2.2 4 0\n"
+    assert coverage_from_profile(profile) == 50.0
+
+
+@pytest.mark.parametrize("profile", ["", "mode: set\n", "not a profile\n"])
+def test_coverage_from_profile_without_statements(profile: str) -> None:
+    assert coverage_from_profile(profile) is None
+
+
+async def test_run_tests_leaves_no_files_in_package(pkg: Path) -> None:
+    before = sorted(p.name for p in pkg.iterdir())
+    await RunTests(pkg).execute(RunTestsInput())
+    assert sorted(p.name for p in pkg.iterdir()) == before

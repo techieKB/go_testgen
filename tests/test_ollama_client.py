@@ -1,6 +1,7 @@
 import os
 from typing import Any, cast
 
+import httpx
 import ollama
 import pytest
 
@@ -213,6 +214,7 @@ async def test_result_for_unknown_call_id_is_rejected() -> None:
         (ollama.ResponseError("slow down", status_code=429), True),
         (ollama.ResponseError("model not found", status_code=404), False),
         (ConnectionError("refused"), True),
+        (httpx.ReadTimeout("slow"), True),
     ],
 )
 async def test_sdk_errors_become_llm_errors(error: Exception, retryable: bool) -> None:
