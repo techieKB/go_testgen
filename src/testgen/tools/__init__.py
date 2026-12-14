@@ -3,7 +3,8 @@
 from pathlib import Path
 from typing import Any
 
-from testgen.tools.base import RootedTool, Tool
+from testgen.tools.base import RootedTool, Tool, ToolInput
+from testgen.tools.guards import GuardError
 from testgen.tools.list_files import ListFiles
 from testgen.tools.read_file import ReadFile
 from testgen.tools.registry import ToolRegistry
@@ -17,11 +18,13 @@ def default_tools(root: Path) -> list[Tool[Any]]:
 
 
 __all__ = [
+    "GuardError",
     "ListFiles",
     "ReadFile",
     "RootedTool",
     "RunTests",
     "Tool",
+    "ToolInput",
     "ToolRegistry",
     "WriteTestFile",
     "default_tools",

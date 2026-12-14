@@ -2,9 +2,15 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, ClassVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from testgen.llm import ToolSpec
+
+
+class ToolInput(BaseModel):
+    """Base for tool input models: unknown fields and wrong types are rejected, never coerced."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
 
 
 class Tool[InputT: BaseModel](ABC):

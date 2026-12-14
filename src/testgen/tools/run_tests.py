@@ -3,12 +3,13 @@ import tempfile
 from pathlib import Path
 from typing import ClassVar
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from testgen.tools.base import RootedTool
+from testgen.tools.base import RootedTool, ToolInput
+from testgen.tools.guards import GuardError, resolve_inside
 
 
-class RunTestsInput(BaseModel):
+class RunTestsInput(ToolInput):
     pkg: str = Field(default="./...", description="Go package pattern to test, relative to the package root.")
 
 
@@ -21,6 +22,7 @@ class RunTests(RootedTool[RunTestsInput]):
     input_model: ClassVar[type[RunTestsInput]] = RunTestsInput
 
     async def execute(self, args: RunTestsInput) -> str:
+        self._check_pkg(args.pkg)
         # Keep the coverage profile outside the package so it never shows up in list_files.
         with tempfile.TemporaryDirectory() as tmp:
             profile = Path(tmp) / "cover.out"
@@ -37,6 +39,14 @@ class RunTests(RootedTool[RunTestsInput]):
                     summary += f"\ntotal coverage: {total:.1f}%"
 
         return f"{output.rstrip()}\n\n{summary}"
+
+    def _check_pkg(self, pkg: str) -> None:
+        """Allow only relative package directories under root, optionally ending in /..."""
+        if pkg.startswith("-"):
+            raise GuardError(f"package pattern {pkg!r} looks like a flag")
+        base = pkg.removesuffix("...").removesuffix("/") or "."
+        if not resolve_inside(self.root, base).is_dir():
+            raise GuardError(f"package pattern {pkg!r} is not a directory in the package")
 
 
 async def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:

@@ -1,11 +1,12 @@
 from typing import ClassVar
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from testgen.tools.base import RootedTool
+from testgen.tools.base import RootedTool, ToolInput
+from testgen.tools.guards import check_readable, resolve_inside
 
 
-class ReadFileInput(BaseModel):
+class ReadFileInput(ToolInput):
     path: str = Field(description="File to read, relative to the package root.")
 
 
@@ -15,4 +16,6 @@ class ReadFile(RootedTool[ReadFileInput]):
     input_model: ClassVar[type[ReadFileInput]] = ReadFileInput
 
     async def execute(self, args: ReadFileInput) -> str:
-        return (self.root / args.path).read_text(encoding="utf-8")
+        path = resolve_inside(self.root, args.path)
+        check_readable(path)
+        return path.read_text(encoding="utf-8")

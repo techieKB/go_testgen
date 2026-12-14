@@ -5,10 +5,13 @@ from pydantic import ValidationError
 
 from testgen.llm import ToolCall, ToolResult, ToolSpec
 from testgen.tools.base import Tool
+from testgen.tools.guards import MAX_OUTPUT_CHARS, truncate_middle
 
 
 class ToolRegistry:
     """Looks up tools by name and turns every outcome, including failures, into a ToolResult.
+
+    Output longer than MAX_OUTPUT_CHARS is cut in the middle so one result cannot flood the context.
 
     Failures become is_error results instead of exceptions, so the model sees them and can fix its call.
     """
@@ -36,8 +39,8 @@ class ToolRegistry:
             content = await tool.execute(args)
         except Exception as e:
             return _error(call, f"{call.name} failed: {type(e).__name__}: {e}")
-        return ToolResult(tool_call_id=call.id, content=content)
+        return ToolResult(tool_call_id=call.id, content=truncate_middle(content, MAX_OUTPUT_CHARS))
 
 
 def _error(call: ToolCall, message: str) -> ToolResult:
-    return ToolResult(tool_call_id=call.id, content=message, is_error=True)
+    return ToolResult(tool_call_id=call.id, content=truncate_middle(message, MAX_OUTPUT_CHARS), is_error=True)
