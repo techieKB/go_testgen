@@ -33,9 +33,12 @@ def resolve_inside(root: Path, rel: str) -> Path:
 
 
 def check_readable(path: Path) -> None:
-    """Raise GuardError unless path is an existing regular .go file of at most MAX_READ_BYTES."""
-    if path.suffix != ".go":
-        raise GuardError(f"{path.name!r} is not a .go file; only Go source can be read")
+    """Raise GuardError unless path is an existing regular .go file or go.mod of at most MAX_READ_BYTES.
+
+    go.mod is allowed because black-box tests import the package by the module path it declares.
+    """
+    if path.suffix != ".go" and path.name != "go.mod":
+        raise GuardError(f"{path.name!r} is not a .go file or go.mod; only those can be read")
     if not path.is_file():
         raise GuardError(f"{path.name!r} does not exist or is not a regular file")
     size = path.stat().st_size

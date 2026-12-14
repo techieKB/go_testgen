@@ -82,7 +82,11 @@ def test_check_readable_accepts_go_source(pkg: Path) -> None:
     check_readable(pkg / "strutil.go")
 
 
-@pytest.mark.parametrize("name", ["go.mod", "notes.txt", "strutil.go.bak"])
+def test_check_readable_accepts_go_mod(pkg: Path) -> None:
+    check_readable(pkg / "go.mod")
+
+
+@pytest.mark.parametrize("name", ["go.sum", "notes.txt", "strutil.go.bak", "go.mod.bak"])
 def test_check_readable_rejects_non_go_files(pkg: Path, name: str) -> None:
     (pkg / name).write_text("x")
     with pytest.raises(GuardError):
@@ -216,7 +220,7 @@ async def test_bad_tool_arguments_are_refused(pkg: Path, name: str, args: dict[s
     ("name", "args"),
     [
         ("read_file", {"path": "../secret.go"}),
-        ("read_file", {"path": "go.mod"}),
+        ("read_file", {"path": "sub"}),
         ("list_files", {"dir": ".."}),
         ("write_test_file", {"path": "../evil_test.go", "content": "package x\n"}),
         ("write_test_file", {"path": "strutil.go", "content": "package strutil\n"}),

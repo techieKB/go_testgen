@@ -12,7 +12,7 @@ class ReadFileInput(ToolInput):
 
 class ReadFile(RootedTool[ReadFileInput]):
     name: ClassVar[str] = "read_file"
-    description: ClassVar[str] = "Read a Go source file from the package under test."
+    description: ClassVar[str] = "Read a Go source file, or go.mod, from the package under test."
     input_model: ClassVar[type[ReadFileInput]] = ReadFileInput
 
     async def execute(self, args: ReadFileInput) -> str:
