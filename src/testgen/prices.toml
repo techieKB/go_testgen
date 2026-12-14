@@ -1,0 +1,12 @@
+# Model prices in USD per million tokens, used for cost reporting and --cost-budget.
+#
+# Local Ollama models cost nothing per call. For a paid API, copy the current numbers from the
+# provider's pricing page; do not put prices in code.
+#
+# [models."model-name"]
+# input_per_mtok = 0.0
+# output_per_mtok = 0.0
+
+[models.gemma4]
+input_per_mtok = 0.0
+output_per_mtok = 0.0

@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from testgen.agent import Agent, RunResult, RunStatus
+from testgen.agent import Agent, Budget, PriceTable, RunResult, RunStatus
 from testgen.llm import Client
 from testgen.prompts import load_system_prompt
 from testgen.tools import DockerRunner, LocalRunner, Runner, ToolRegistry, default_tools
@@ -71,12 +71,34 @@ def main(argv: list[str] | None = None, client: Client | None = None) -> int:
     parser.add_argument(
         "--run-timeout", type=float, default=1800, help="seconds for the whole run (default: 1800)"
     )
+    parser.add_argument(
+        "--token-budget",
+        type=int,
+        default=2_000_000,
+        help="stop after this many input+output tokens in total (default: 2000000; 0 = no limit)",
+    )
+    parser.add_argument(
+        "--cost-budget", type=float, default=None, help="stop after this many USD (needs a price)"
+    )
+    parser.add_argument("--prices", type=Path, default=None, help="prices TOML file (default: built-in)")
     args = parser.parse_args(argv)
 
     root = Path(args.target).resolve()
     if not root.is_dir():
         print(f"testgen: {args.target} is not a directory", file=sys.stderr)
         return 2
+
+    try:
+        price = PriceTable.load(args.prices).get(args.model)
+    except (OSError, ValueError) as e:
+        print(f"testgen: cannot load prices: {e}", file=sys.stderr)
+        return 2
+    if args.cost_budget is not None and price is None:
+        print(
+            f"testgen: --cost-budget needs a price, but there is no price for {args.model!r}", file=sys.stderr
+        )
+        return 2
+    budget = Budget(max_tokens=args.token_budget or None, max_cost_usd=args.cost_budget, price=price)
 
     runner: Runner
     if args.sandbox == "docker":
@@ -104,6 +126,7 @@ def main(argv: list[str] | None = None, client: Client | None = None) -> int:
         system_prompt=load_system_prompt(),
         max_iter=args.max_iter,
         run_timeout=args.run_timeout,
+        budget=budget,
     )
     result = asyncio.run(agent.run(build_task(root, args.coverage)))
     _report(result)
@@ -114,8 +137,12 @@ def _report(result: RunResult) -> None:
     print(result.text)
     print()
     print(f"status: {result.status}")
+    if result.detail:
+        print(f"reason: {result.detail}")
     print(f"iterations: {result.iterations}")
     print(f"tokens: {result.usage.input_tokens} in, {result.usage.output_tokens} out")
+    if result.cost_usd is not None:
+        print(f"cost: ${result.cost_usd:.4f}")
 
 
 if __name__ == "__main__":

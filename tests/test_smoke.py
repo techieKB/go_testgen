@@ -4,7 +4,7 @@ import pytest
 
 import testgen
 from testgen.cli import main
-from testgen.llm import MockClient, Response, StopReason, Usage
+from testgen.llm import MockClient, Response, StopReason, ToolCall, Usage
 
 TOY = Path(__file__).parent.parent / "targets" / "toy" / "strutil"
 
@@ -44,3 +44,27 @@ def test_cli_refuses_docker_sandbox_when_docker_is_unavailable(
     err = capsys.readouterr().err
     assert "Docker daemon is not running" in err
     assert "--sandbox local" in err
+
+
+def test_cli_refuses_cost_budget_for_unpriced_model(capsys: pytest.CaptureFixture[str]) -> None:
+    code = main(
+        [str(TOY), "--model", "no-such-model", "--sandbox", "local", "--cost-budget", "1"],
+        client=MockClient(replies=[]),
+    )
+
+    assert code == 2
+    assert "no price" in capsys.readouterr().err
+
+
+def test_cli_reports_budget_stop(capsys: pytest.CaptureFixture[str]) -> None:
+    call = ToolCall(id="c1", name="list_files", args={})
+    client = MockClient(
+        replies=[Response(tool_calls=[call], stop_reason=StopReason.TOOL_USE, usage=Usage(600, 600))]
+    )
+
+    code = main([str(TOY), "--sandbox", "local", "--token-budget", "1000"], client=client)
+
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "status: budget" in out
+    assert "token" in out

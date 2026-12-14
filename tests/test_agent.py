@@ -3,10 +3,13 @@
 import asyncio
 from typing import ClassVar
 
+import pytest
 from pydantic import BaseModel
 
 from testgen.agent import Agent, RunStatus
+from testgen.agent.budget import Budget, ModelPrice
 from testgen.llm import (
+    LLMError,
     MockClient,
     Request,
     Response,
@@ -191,3 +194,96 @@ async def test_run_timeout_stops_run_and_keeps_history() -> None:
     assert result.iterations == 1
     assert result.usage == Usage(input_tokens=4, output_tokens=4)
     assert [m.role for m in result.messages] == [Role.USER, Role.ASSISTANT, Role.USER]
+
+
+def budget_agent(
+    replies: list[Response], budget: Budget, max_iter: int = 10
+) -> tuple[Agent, MockClient, EchoTool]:
+    client = MockClient(replies=replies)
+    echo = EchoTool()
+    agent = Agent(
+        client=client,
+        registry=ToolRegistry([echo]),
+        model="m",
+        system_prompt="S",
+        max_iter=max_iter,
+        budget=budget,
+    )
+    return agent, client, echo
+
+
+def echo_calls(n: int, tokens: int) -> list[Response]:
+    return [
+        tool_reply(ToolCall(id=f"c{i}", name="echo", args={"text": str(i)}), tokens=tokens) for i in range(n)
+    ]
+
+
+async def test_token_budget_stops_run_without_running_last_tools() -> None:
+    # Each reply uses 20 tokens; the third pushes the total to 60, over the 50 limit.
+    agent, client, echo = budget_agent(echo_calls(10, tokens=10), Budget(max_tokens=50))
+
+    result = await agent.run("task")
+
+    assert result.status is RunStatus.BUDGET
+    assert len(client.calls) == 3
+    assert echo.seen == ["0", "1"]
+    assert result.usage == Usage(input_tokens=30, output_tokens=30)
+    assert "token" in result.detail
+    assert result.messages[-1].role is Role.ASSISTANT
+
+
+async def test_cost_budget_stops_run_and_reports_cost() -> None:
+    price = ModelPrice(input_per_mtok=1_000_000, output_per_mtok=1_000_000)  # $1 per token
+    agent, client, _ = budget_agent(echo_calls(10, tokens=1), Budget(max_cost_usd=5.0, price=price))
+
+    result = await agent.run("task")
+
+    assert result.status is RunStatus.BUDGET
+    assert len(client.calls) == 3
+    assert result.cost_usd == pytest.approx(6.0)
+    assert "$" in result.detail
+
+
+async def test_cost_is_reported_on_normal_finish() -> None:
+    agent, _, _ = budget_agent([text_reply("done", tokens=5)], Budget(price=ModelPrice(1_000_000, 1_000_000)))
+
+    result = await agent.run("task")
+
+    assert result.status is RunStatus.DONE
+    assert result.cost_usd == pytest.approx(10.0)
+
+
+async def test_cost_is_none_without_price() -> None:
+    agent, _, _ = make_agent([text_reply("done")])
+    result = await agent.run("task")
+    assert result.cost_usd is None
+
+
+class FailingClient:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def complete(self, req: Request) -> Response:
+        self.calls += 1
+        if self.calls == 1:
+            return tool_reply(ToolCall(id="c1", name="echo", args={"text": "x"}), tokens=2)
+        raise LLMError("ollama: model not found", retryable=False, status_code=404)
+
+
+async def test_llm_error_ends_run_with_error_status_and_history() -> None:
+    agent = Agent(client=FailingClient(), registry=ToolRegistry([EchoTool()]), model="m", system_prompt="S")
+
+    result = await agent.run("task")
+
+    assert result.status is RunStatus.ERROR
+    assert "model not found" in result.detail
+    assert result.iterations == 1
+    assert [m.role for m in result.messages] == [Role.USER, Role.ASSISTANT, Role.USER]
+
+
+async def test_final_reply_over_budget_still_counts_as_done() -> None:
+    agent, _, _ = budget_agent([text_reply("all done", tokens=100)], Budget(max_tokens=50))
+
+    result = await agent.run("task")
+
+    assert result.status is RunStatus.DONE
