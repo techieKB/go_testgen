@@ -16,7 +16,7 @@ def test_package_imports() -> None:
 def test_cli_runs_agent_on_target(capsys: pytest.CaptureFixture[str]) -> None:
     client = MockClient(replies=[Response(text="done", stop_reason=StopReason.END_TURN, usage=Usage(3, 4))])
 
-    code = main([str(TOY), "--model", "test-model", "--sandbox", "local"], client=client)
+    code = main([str(TOY), "--model", "test-model", "--sandbox", "local", "--review", "off"], client=client)
 
     assert code == 0
     out = capsys.readouterr().out
@@ -48,7 +48,7 @@ def test_cli_refuses_docker_sandbox_when_docker_is_unavailable(
 
 def test_cli_refuses_cost_budget_for_unpriced_model(capsys: pytest.CaptureFixture[str]) -> None:
     code = main(
-        [str(TOY), "--model", "no-such-model", "--sandbox", "local", "--cost-budget", "1"],
+        [str(TOY), "--model", "no-such-model", "--sandbox", "local", "--cost-budget", "1", "--review", "off"],
         client=MockClient(replies=[]),
     )
 
@@ -62,7 +62,7 @@ def test_cli_reports_budget_stop(capsys: pytest.CaptureFixture[str]) -> None:
         replies=[Response(tool_calls=[call], stop_reason=StopReason.TOOL_USE, usage=Usage(600, 600))]
     )
 
-    code = main([str(TOY), "--sandbox", "local", "--token-budget", "1000"], client=client)
+    code = main([str(TOY), "--sandbox", "local", "--token-budget", "1000", "--review", "off"], client=client)
 
     assert code == 1
     out = capsys.readouterr().out

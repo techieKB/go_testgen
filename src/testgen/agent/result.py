@@ -12,6 +12,7 @@ class RunStatus(StrEnum):
     TIMEOUT = "timeout"
     BUDGET = "budget"
     ERROR = "error"
+    REJECTED = "rejected"  # the reviewer still rejected the tests after the last review round
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,5 +24,5 @@ class RunResult:
     iterations: int
     usage: Usage
     messages: list[Message] = field(default_factory=list)
-    detail: str = ""  # why the run stopped, for BUDGET and ERROR
+    detail: str = ""  # why the run stopped, or a note about the review
     cost_usd: float | None = None  # None when the model has no price

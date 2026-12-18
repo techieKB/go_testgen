@@ -87,6 +87,24 @@ async def test_sends_model_system_prompt_and_max_tokens() -> None:
     assert fake.kwargs["stream"] is False
 
 
+async def test_passes_response_format_as_json_schema() -> None:
+    client, fake = make_client(chat_response('{"ok": true}'))
+    schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
+    req = Request(
+        model="m", system="s", messages=[Message(role=Role.USER, text="hi")], response_format=schema
+    )
+
+    await client.complete(req)
+
+    assert fake.kwargs["format"] == schema
+
+
+async def test_no_response_format_by_default() -> None:
+    client, fake = make_client(chat_response("ok"))
+    await client.complete(request([Message(role=Role.USER, text="hi")]))
+    assert fake.kwargs["format"] is None
+
+
 async def test_converts_tool_specs() -> None:
     client, fake = make_client(chat_response("ok"))
 

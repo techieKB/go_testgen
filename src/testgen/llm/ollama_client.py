@@ -45,6 +45,7 @@ class OllamaClient:
                 tools=tools,
                 stream=False,
                 options={"num_predict": req.max_tokens},
+                format=req.response_format,
             )
         except ollama.ResponseError as e:
             code = e.status_code

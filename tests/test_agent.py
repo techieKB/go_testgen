@@ -18,6 +18,7 @@ from testgen.llm import (
     ToolCall,
     Usage,
 )
+from testgen.review import ReviewError, ReviewResult
 from testgen.tools import Tool, ToolRegistry
 
 
@@ -287,3 +288,105 @@ async def test_final_reply_over_budget_still_counts_as_done() -> None:
     result = await agent.run("task")
 
     assert result.status is RunStatus.DONE
+
+
+class ScriptedReviewer:
+    def __init__(self, *results: ReviewResult | Exception) -> None:
+        self.results = list(results)
+        self.calls = 0
+
+    async def review(self) -> ReviewResult:
+        self.calls += 1
+        outcome = self.results.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def review_agent(
+    replies: list[Response], reviewer: ScriptedReviewer, rounds: int = 2, budget: Budget | None = None
+) -> tuple[Agent, MockClient]:
+    client = MockClient(replies=replies)
+    agent = Agent(
+        client=client,
+        registry=ToolRegistry([EchoTool()]),
+        model="m",
+        system_prompt="S",
+        reviewer=reviewer,
+        max_review_rounds=rounds,
+        budget=budget,
+    )
+    return agent, client
+
+
+REJECTED = ReviewResult(accepted=False, stage="static", feedback="- x_test.go:6 TestReverse: calls t.Skip")
+
+
+async def test_accepted_review_finishes_run() -> None:
+    reviewer = ScriptedReviewer(ReviewResult(accepted=True, usage=Usage(3, 2)))
+    agent, _ = review_agent([text_reply("done", tokens=1)], reviewer)
+
+    result = await agent.run("task")
+
+    assert result.status is RunStatus.DONE
+    assert reviewer.calls == 1
+    assert result.usage == Usage(input_tokens=4, output_tokens=3)
+
+
+async def test_rejection_is_sent_back_and_agent_tries_again() -> None:
+    reviewer = ScriptedReviewer(REJECTED, ReviewResult(accepted=True))
+    agent, client = review_agent([text_reply("done"), text_reply("fixed")], reviewer)
+
+    result = await agent.run("task")
+
+    assert result.status is RunStatus.DONE
+    assert result.text == "fixed"
+    assert result.iterations == 2
+    feedback = client.calls[1].messages[-1]
+    assert feedback.role is Role.USER
+    assert "rejected" in feedback.text
+    assert "calls t.Skip" in feedback.text
+
+
+async def test_run_ends_rejected_after_last_round() -> None:
+    reviewer = ScriptedReviewer(REJECTED, REJECTED, REJECTED)
+    agent, client = review_agent([text_reply("a"), text_reply("b"), text_reply("c")], reviewer, rounds=2)
+
+    result = await agent.run("task")
+
+    assert result.status is RunStatus.REJECTED
+    assert reviewer.calls == 3
+    assert len(client.calls) == 3
+    assert "calls t.Skip" in result.detail
+
+
+async def test_review_note_is_reported() -> None:
+    reviewer = ScriptedReviewer(ReviewResult(accepted=True, note="model review skipped"))
+    agent, _ = review_agent([text_reply("done")], reviewer)
+
+    result = await agent.run("task")
+
+    assert result.detail == "model review skipped"
+
+
+async def test_review_error_ends_run_with_error() -> None:
+    agent, _ = review_agent([text_reply("done")], ScriptedReviewer(ReviewError("no Go toolchain")))
+
+    result = await agent.run("task")
+
+    assert result.status is RunStatus.ERROR
+    assert "no Go toolchain" in result.detail
+
+
+async def test_review_usage_counts_against_budget() -> None:
+    reviewer = ScriptedReviewer(
+        ReviewResult(accepted=False, feedback="- bad", usage=Usage(100, 100)), ReviewResult(accepted=True)
+    )
+    agent, client = review_agent(
+        [text_reply("done"), text_reply("x")], reviewer, budget=Budget(max_tokens=50)
+    )
+
+    result = await agent.run("task")
+
+    assert result.status is RunStatus.BUDGET
+    assert len(client.calls) == 1

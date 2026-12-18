@@ -10,6 +10,7 @@ from pathlib import Path
 from testgen.agent import Agent, Budget, PriceTable, RunResult, RunStatus
 from testgen.llm import Client
 from testgen.prompts import load_system_prompt
+from testgen.review import LLMReviewer, Reviewer, StaticReviewer, TwoStageReviewer
 from testgen.tools import DockerRunner, LocalRunner, Runner, ToolRegistry, default_tools
 from testgen.tools.sandbox import DEFAULT_IMAGE
 
@@ -81,6 +82,16 @@ def main(argv: list[str] | None = None, client: Client | None = None) -> int:
         "--cost-budget", type=float, default=None, help="stop after this many USD (needs a price)"
     )
     parser.add_argument("--prices", type=Path, default=None, help="prices TOML file (default: built-in)")
+    parser.add_argument(
+        "--review",
+        choices=["full", "static", "off"],
+        default="full",
+        help="check tests when the agent finishes: static, then the model (full); static only; or off",
+    )
+    parser.add_argument("--review-model", default=None, help="model for the review stage (default: --model)")
+    parser.add_argument(
+        "--review-rounds", type=int, default=2, help="times a rejection is sent back (default: 2)"
+    )
     args = parser.parse_args(argv)
 
     root = Path(args.target).resolve()
@@ -100,6 +111,10 @@ def main(argv: list[str] | None = None, client: Client | None = None) -> int:
         return 2
     budget = Budget(max_tokens=args.token_budget or None, max_cost_usd=args.cost_budget, price=price)
 
+    if args.review != "off" and shutil.which("go") is None:
+        print("testgen: the reviewer needs Go installed (or pass --review off)", file=sys.stderr)
+        return 2
+
     runner: Runner
     if args.sandbox == "docker":
         problem = docker_problem(args.image)
@@ -118,6 +133,10 @@ def main(argv: list[str] | None = None, client: Client | None = None) -> int:
         client = OllamaClient(host=args.host, timeout=args.llm_timeout)
 
     tools = default_tools(root, runner=runner, test_timeout=args.test_timeout)
+    reviewer: Reviewer | None = None
+    if args.review != "off":
+        llm = LLMReviewer(client, args.review_model or args.model, root) if args.review == "full" else None
+        reviewer = TwoStageReviewer(StaticReviewer(root), llm)
     agent = Agent(
         client=client,
         # Backstop for every tool; run_tests enforces its own, shorter limit and kills the process.
@@ -127,6 +146,8 @@ def main(argv: list[str] | None = None, client: Client | None = None) -> int:
         max_iter=args.max_iter,
         run_timeout=args.run_timeout,
         budget=budget,
+        reviewer=reviewer,
+        max_review_rounds=args.review_rounds,
     )
     result = asyncio.run(agent.run(build_task(root, args.coverage)))
     _report(result)
